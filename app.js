@@ -437,4 +437,17 @@ try {
   console.error(e); $('#grid').textContent = 'Impossible d’ouvrir ton livre. Si tu es en navigation privée, ouvre l’appli normalement.'; $('#add').disabled = true;
 }
 $('#install').hidden = !(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone);
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
+const VERSION = 6; // à augmenter en même temps que CACHE dans sw.js
+$('#version').textContent = 'Version ' + VERSION;
+if ('serviceWorker' in navigator) {
+  const sw = navigator.serviceWorker;
+  let known = !!sw.controller, ready = false;
+  // On ne recharge jamais pendant une saisie : on attend la fermeture de la fenêtre.
+  const refresh = () => { if (ready && !document.querySelector('dialog[open]')) { ready = false; location.reload(); } };
+  sw.addEventListener('controllerchange', () => { if (known) { ready = true; refresh(); } known = true; });
+  document.querySelectorAll('dialog').forEach(d => d.addEventListener('close', () => setTimeout(refresh, 300)));
+  sw.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    // iOS garde souvent l'appli ouverte en arrière-plan : on vérifie à chaque retour.
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(console.error);
+}
