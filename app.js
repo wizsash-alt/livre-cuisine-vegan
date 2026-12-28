@@ -1,4 +1,4 @@
-import { findIngredients } from './ingredients.js';
+import { findIngredients, findSteps, findServings, scaleLine, hasMeasure } from './ingredients.js';
 const $ = s => document.querySelector(s);
 const DEFAULT_CATS = ['Salé','Sucré','Pains','Petit-déj','Apéro','Entrées & salades','Soupes','Plats','Desserts','Goûters','Sauces','Fromages végétaux','Boissons'];
 // La première version mettait un emoji devant ces noms ; ceux créés à la main ne changent pas.
@@ -37,7 +37,7 @@ function h(tag, props = {}, ...kids) {
     else if (k in e && k !== 'list') e[k] = v;
     else if (v !== null && v !== undefined) e.setAttribute(k, v);
   }
-  e.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  e.append(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
   return e;
 }
 function icon(name, cls = '') {
@@ -108,9 +108,35 @@ function card(r) {
     h('p', {}, r.time || catNames(r)[0] || ''));
 }
 
+/* ---------- Portions ---------- */
+let portion = { id: '', k: 1 };
+const factor = r => portion.id === r.id ? portion.k : 1;
+function servings(r) {
+  const m = (r.serv || '').match(/(\d+)(?:\s*(?:à|-|–|ou)\s*\d+)?\s*(.*)/);
+  return m && +m[1] ? { base: +m[1], unit: m[2] || 'portions' } : null;
+}
+function portionLabel(r) {
+  const s = servings(r), k = factor(r); if (!s) return '× ' + String(k).replace('.', ',');
+  const n = Math.round(s.base * k); return n + ' ' + (n === 1 ? s.unit.replace(/s$/, '') : s.unit.replace(/^(personne|portion|part)$/, '$1s'));
+}
+function portionBar(r) {
+  const label = h('span', { role: 'status' }, portionLabel(r)), note = h('p', { className: 'hint' }, 'Les quantités écrites dans les étapes ne changent pas.');
+  const minus = h('button', { type: 'button', className: 'icon', 'aria-label': 'Moins de portions', onclick: () => step(-1) }, '−');
+  const plus = h('button', { type: 'button', className: 'icon', 'aria-label': 'Plus de portions', onclick: () => step(1) }, '+');
+  const s = servings(r), sync = () => {
+    const k = factor(r); label.textContent = portionLabel(r);
+    minus.disabled = s ? Math.round(s.base * k) <= 1 : k <= .5; plus.disabled = s ? s.base * k >= 99 : k >= 10;
+    note.hidden = k === 1 || !lines(r.steps).some(hasMeasure);
+    document.querySelectorAll('#detail .ing span').forEach((e, i) => { e.textContent = scaleLine(lines(r.ing)[i], k); });
+  };
+  function step(d) { const k = factor(r); portion = { id: r.id, k: s ? (Math.round(s.base * k) + d) / s.base : k + d / 2 }; sync(); }
+  sync();
+  return [h('div', { className: 'portions', role: 'group', 'aria-label': 'Portions' }, minus, label, plus), note];
+}
+
 /* ---------- Fiche recette ---------- */
 function renderDetail(r) {
-  const section = (t, body) => body && h('section', {}, h('h2', {}, t), body);
+  const section = (t, ...body) => h('section', {}, h('h2', {}, t), body);
   const flag = async (key) => { const n = { ...r, [key]: !r[key] }; try { await putRecipe(n); replace(n); renderDetail(n); } catch (e) { fail(e); } };
   const ing = lines(r.ing), steps = lines(r.steps), link = safeLink(r.url);
   $('#detail').replaceChildren(
@@ -129,10 +155,12 @@ function renderDetail(r) {
         h('button', { type: 'button', className: 'chip', 'aria-pressed': String(!!r.redo), onclick: () => flag('redo') }, 'À refaire'),
         h('button', { type: 'button', onclick: () => flag('tested') }, r.tested ? '✓ Testée' : 'Marquer testée'),
         'wakeLock' in navigator && h('button', { type: 'button', id: 'wake', 'aria-pressed': String(!!wake), onclick: toggleWake }, wakeLabel())),
-      r.desc && section('Description', h('p', { className: 'prose' }, r.desc)),
-      ing.length > 0 && section('Ingrédients', h('ul', { className: 'ing' }, ing.map(i => h('li', {}, h('label', {}, h('input', { type: 'checkbox' }), h('span', {}, i)))))),
+      r.desc && !ing.length && !steps.length && section('Description', h('p', { className: 'prose' }, r.desc),
+        (findIngredients(r.desc).length > 0 || findSteps(r.desc).length > 0) && h('p', {}, h('button', { type: 'button', onclick: () => openForm(r, true) }, 'Ranger les ingrédients et les étapes'))),
+      ing.length > 0 && section('Ingrédients', portionBar(r), h('ul', { className: 'ing' }, ing.map(i => h('li', {}, h('label', {}, h('input', { type: 'checkbox' }), h('span', {}, scaleLine(i, factor(r)))))))),
       steps.length > 0 && section('Étapes', h('ol', { className: 'steps' }, steps.map(s => h('li', {}, s.replace(/^\d+\s*[.)-]\s+/, ''))))),
       r.notes && section('Mes notes', h('p', { className: 'prose' }, r.notes)),
+      r.desc && (ing.length > 0 || steps.length > 0) && h('details', {}, h('summary', {}, 'Description', icon('plus')), h('p', { className: 'prose' }, r.desc)),
       h('div', { className: 'actions' }, h('button', { type: 'button', className: 'danger', onclick: () => remove(r) }, 'Supprimer la recette'))));
 }
 const replace = r => { const i = recipes.findIndex(x => x.id === r.id); i < 0 ? recipes.push(r) : recipes[i] = r; };
@@ -158,6 +186,7 @@ function route() {
   const id = location.hash.match(/^#\/r\/(.+)/)?.[1], r = id && recipes.find(x => x.id === id);
   if (r) {
     if (shown === 'list') scrolls[tab] = scrollY;
+    if (portion.id !== r.id) portion = { id: r.id, k: 1 };
     shown = 'detail'; renderDetail(r); $('#home').hidden = $('#shop').hidden = $('#tabs').hidden = true; $('#detail').hidden = false; scrollTo(0, 0);
   } else {
     wake?.release();
@@ -192,27 +221,31 @@ function renderShop() {
   $('#shop-clear').hidden = !shop.some(i => i.done);
 }
 let ingFor = null;
-function ingRow(text = '') {
-  return h('li', {},
+function ingRow(text = '', src = '') {
+  return h('li', { 'data-src': src },
     h('label', { className: 'tick' }, h('input', { type: 'checkbox', checked: true, 'aria-label': 'Prendre cette ligne' })),
     h('input', { type: 'text', value: text, maxLength: 120, 'aria-label': 'Ingrédient', autocomplete: 'off' }));
 }
 function openIngredients(r) {
-  ingFor = r; const own = lines(r.ing), found = own.length ? own : findIngredients(r.desc);
-  $('#ing-hint').textContent = own.length ? 'Décoche ce que tu as déjà.'
+  ingFor = r; const k = factor(r), own = lines(r.ing), found = own.length ? own : findIngredients(r.desc);
+  $('#ing-hint').textContent = own.length ? (k === 1 ? '' : 'Quantités pour ' + portionLabel(r) + '. ') + 'Décoche ce que tu as déjà.'
     : found.length ? 'Trouvés dans la description. Vérifie-les, corrige si besoin et décoche ce que tu as déjà.'
     : r.desc ? 'Je n’ai pas trouvé d’ingrédients dans la description. Écris-les ici.' : 'Cette recette n’a pas de description. Écris les ingrédients ici.';
   $('#ing-err').textContent = '';
-  $('#ing-rows').replaceChildren(...(found.length ? found : ['', '', '']).map(ingRow));
+  $('#ing-rows').replaceChildren(...(found.length ? found.map(i => ingRow(scaleLine(i, k), i)) : [ingRow(), ingRow(), ingRow()]));
   $('#ing-dlg').showModal(); $('#ing-dlg').scrollTop = 0;
 }
 async function addIngredients(e) {
   e.preventDefault();
-  const r = ingFor, texts = [...document.querySelectorAll('#ing-rows li')].filter(l => l.querySelector('[type=checkbox]').checked).map(l => l.querySelector('[type=text]').value.trim()).filter(Boolean);
+  const r = ingFor, texts = [...document.querySelectorAll('#ing-rows li')].filter(l => l.querySelector('[type=checkbox]').checked).map(l => { const text = l.querySelector('[type=text]').value.trim(); return { text, src: l.dataset.src || text }; }).filter(x => x.text);
   if (!texts.length) { $('#ing-err').textContent = 'Coche ou écris au moins un ingrédient.'; return; }
-  // Un ingrédient de cette recette encore à acheter n'est pas ajouté deux fois.
-  const fresh = [...new Set(texts)].filter(t => !shop.some(i => i.rid === r.id && !i.done && i.text === t));
-  if (fresh.length && !await saveShop([...shop, ...fresh.map(text => ({ id: uid(), text, done: false, rid: r.id, from: r.title }))])) return;
+  // Un ingrédient de cette recette encore à acheter est mis à jour, pas ajouté deux fois.
+  const next = [...shop];
+  for (const { text, src } of texts) {
+    const at = next.findIndex(i => i.rid === r.id && !i.done && (i.src || i.text) === src);
+    if (at < 0) next.push({ id: uid(), text, src, done: false, rid: r.id, from: r.title }); else next[at] = { ...next[at], text, src };
+  }
+  if (!await saveShop(next)) return;
   $('#ing-dlg').close(); location.hash = '#/courses';
 }
 
@@ -251,7 +284,20 @@ const picked = () => [...document.querySelectorAll('#f-cats [aria-pressed=true]'
 const snapshot = () => JSON.stringify([...Object.values(F).map(s => $(s).value), picked()]);
 let startPhoto = null;
 
-function openForm(r) {
+// Remplit uniquement les champs vides ; la description n'est jamais modifiée.
+function sortCaption() {
+  const text = $('#f-desc').value, got = [];
+  const fill = (key, v, name) => { if (v && !$(F[key]).value.trim()) { $(F[key]).value = v; if (name) got.push(name); } };
+  const ing = findIngredients(text), steps = findSteps(text);
+  fill('ing', ing.join('\n'), `${ing.length} ingrédient${ing.length > 1 ? 's' : ''}`);
+  fill('steps', steps.join('\n'), `${steps.length} étape${steps.length > 1 ? 's' : ''}`);
+  fill('serv', findServings(text));
+  if (got.length) { $('#f-more').open = true; sortMsg(`${got.join(' et ')} : vérifie-les ci-dessous.`); }
+  return got.length > 0;
+}
+const sortMsg = t => { $('#f-sort-msg').textContent = t; };
+const untouched = () => !$('#f-ing').value.trim() && !$('#f-steps').value.trim();
+function openForm(r, sort) {
   edit = r || null; seq++; pending = null; manual = false;
   $('#form-title').textContent = r ? 'Modifier' : 'Nouvelle recette';
   for (const [k, s] of Object.entries(F)) $(s).value = r?.[k] || '';
@@ -262,7 +308,8 @@ function openForm(r) {
   setPhoto(startPhoto = r?.photo || null); nameError(false); saving(false);
   status(r ? '' : 'Colle un lien Instagram : l’image et la légende se remplissent toutes seules.');
   $('#f-more').open = !!(r && (r.ing || r.steps || r.time || r.serv || r.notes));
-  start = snapshot(); $('#form-dlg').showModal(); $('#form-dlg').scrollTop = 0;
+  start = snapshot(); sortMsg(''); $('#form-dlg').showModal(); $('#form-dlg').scrollTop = 0;
+  if (sort && sortCaption()) $('#f-sort').scrollIntoView();
 }
 const status = t => { $('#f-status').textContent = t; };
 const saving = on => { $('#form-save').disabled = on; $('#form-save').textContent = on ? 'Un instant…' : 'Enregistrer'; };
@@ -297,7 +344,7 @@ function lookup(force) {
   const gotText = info.then(d => {
     const cap = cleanCaption(d.description || '');
     if (!live() || !cap) return false;
-    if (!$('#f-desc').value.trim()) $('#f-desc').value = cap;
+    if (!$('#f-desc').value.trim()) { $('#f-desc').value = cap; if (untouched()) sortCaption(); }
     if (!$('#f-name').value.trim()) { $('#f-name').value = titleFrom(igCode(url) || /instagram/.test(url) ? cap : d.title || cap); if ($('#f-name').value) nameError(false); }
     return true;
   }).catch(() => false);
@@ -384,7 +431,7 @@ async function restore(file) {
     const clash = list.filter(r => recipes.some(x => x.id === r.id)).length;
     if (clash && !confirm(`${clash} recette${clash > 1 ? 's sont déjà dans ton livre et seront remplacées' : ' est déjà dans ton livre et sera remplacée'} par la version de la copie. Continuer ?`)) return say('Restauration annulée.');
     const items = (Array.isArray(d.shop) ? d.shop : []).filter(i => i && str(i.id) && str(i.text) && !shop.some(x => x.id === i.id))
-      .map(i => ({ id: i.id, text: i.text, done: !!i.done, rid: str(i.rid), from: str(i.from) }));
+      .map(i => ({ id: i.id, text: i.text, src: str(i.src), done: !!i.done, rid: str(i.rid), from: str(i.from) }));
     const nextShop = [...shop, ...items], rows = await Promise.all(list.map(pack));
     await tx(['recipes', 'kv'], 'readwrite', t => { rows.forEach(r => t.objectStore('recipes').put(r)); t.objectStore('kv').put(nextCats, 'cats'); t.objectStore('kv').put(nextShop, 'shop'); });
     if (!recipes.length) { lastBackup = Date.now(); await kvSet('backup', lastBackup); }
@@ -412,6 +459,8 @@ $('#f-paste').onclick = async () => {
   try { const t = await navigator.clipboard.readText(); if (!t.trim()) return status('Rien à coller. Copie d’abord le lien dans Instagram.'); $('#f-url').value = t.trim(); lookup(); }
   catch { status('Touche le champ du lien, puis « Coller ».'); $('#f-url').focus(); }
 };
+$('#f-desc').onchange = () => { if (!edit && untouched()) sortCaption(); };
+$('#f-sort').onclick = () => { if (!sortCaption()) sortMsg(untouched() ? 'Rien trouvé dans la description. Tu peux les écrire ci-dessous.' : 'Les champs sont déjà remplis. Vide-les pour recommencer.'); };
 $('#f-refetch').onclick = () => lookup(true);
 $('#f-pick').onclick = () => $('#f-file').click();
 $('#f-file').onchange = async e => {
@@ -437,7 +486,7 @@ try {
   console.error(e); $('#grid').textContent = 'Impossible d’ouvrir ton livre. Si tu es en navigation privée, ouvre l’appli normalement.'; $('#add').disabled = true;
 }
 $('#install').hidden = !(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone);
-const VERSION = 6; // à augmenter en même temps que CACHE dans sw.js
+const VERSION = 7; // à augmenter en même temps que CACHE dans sw.js
 $('#version').textContent = 'Version ' + VERSION;
 if ('serviceWorker' in navigator) {
   const sw = navigator.serviceWorker;

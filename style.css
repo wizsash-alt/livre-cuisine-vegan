@@ -64,6 +64,11 @@ main{max-width:900px;margin:auto}
 .ing input:not([type=file]),#ing-rows input[type=checkbox]{width:20px;height:20px;min-height:0;padding:0;flex:none;margin:0;border:1.5px solid var(--soft);border-radius:50%;background:none}
 .ing input:checked,#ing-rows input:checked{background:var(--beet)!important;border-color:var(--beet)!important}
 .ing :checked+span{text-decoration:line-through;color:var(--soft)}
+.portions{display:flex;align-items:center;gap:6px;margin:0 0 8px;color:var(--soft)}
+.portions span{min-width:104px;text-align:center;color:var(--ink)}
+.portions button{font-size:22px;line-height:1}
+#detail details{margin-top:36px}#detail summary{font:500 22px/1.2 var(--serif)}
+#f-sort{margin-top:10px}
 .steps{list-style:none;padding:0;margin:0;counter-reset:s}
 .steps li{counter-increment:s;display:grid;grid-template-columns:30px 1fr;padding:9px 0}
 .steps li::before{content:counter(s);font:500 20px/1.3 var(--serif);color:var(--beet)}
