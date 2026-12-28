@@ -26,7 +26,7 @@ const putRecipe = async r => { const row = await pack(r); return tx('recipes', '
 const kvSet = (k, v) => tx('kv', 'readwrite', t => t.objectStore('kv').put(v, k));
 const kvGet = k => tx('kv', 'readonly', t => t.objectStore('kv').get(k));
 
-let recipes = [], cats = [], filters = new Set(), wake = null;
+let recipes = [], cats = [], filters = new Set(), wake = null, lastBackup = 0, snooze = 0;
 
 /* ---------- Petits outils ---------- */
 function h(tag, props = {}, ...kids) {
@@ -61,7 +61,17 @@ const fail = e => { console.error(e); alert('Ça n’a pas pu être enregistré.
 
 /* ---------- Accueil ---------- */
 function toggleFilter(id) { filters.has(id) ? filters.delete(id) : filters.add(id); renderHome(); }
+// Rappel : des recettes ne sont dans aucune copie, et il y en a plusieurs ou la copie a plus de deux semaines.
+const DAY = 864e5;
+function renderReminder() {
+  const todo = recipes.filter(r => (r.updated || r.created) > lastBackup), n = todo.length;
+  const since = lastBackup || Math.min(...todo.map(r => r.created));
+  const due = n > 0 && Date.now() > snooze && (n >= 5 || Date.now() - since > 14 * DAY);
+  $('#remind').hidden = !due;
+  if (due) $('#remind-text').textContent = `${n} recette${n > 1 ? 's ne sont' : ' n’est'} pas encore dans ta sauvegarde. Garde une copie dans iCloud Drive pour ne rien perdre.`;
+}
 function renderHome() {
+  renderReminder();
   const box = $('#chips'), x = box.scrollLeft;
   const used = id => recipes.filter(r => r.cats.includes(id)).length;
   const chip = (id, label, show) => (show || filters.has(id)) && h('button', { type: 'button', className: 'chip', 'aria-pressed': String(filters.has(id)), onclick: () => toggleFilter(id) }, label);
@@ -262,7 +272,7 @@ async function save(e) {
   if (!$('#f-name').value.trim()) { nameError(true); $('#f-name').focus(); return; }
   saving(true);
   if (pending) { const me = seq; await pending; if (me !== seq) return saving(false); }
-  const r = { created: Date.now(), fav: false, tested: false, ...edit, id: edit?.id || uid(), cats: picked(), photo };
+  const r = { created: Date.now(), fav: false, tested: false, ...edit, id: edit?.id || uid(), cats: picked(), photo, updated: Date.now() };
   for (const [k, s] of Object.entries(F)) r[k] = $(s).value.trim();
   try { await putRecipe(r); } catch (err) { saving(false); return fail(err); }
   replace(r); seq++; $('#form-dlg').close(); saving(false);
@@ -281,7 +291,7 @@ function renderCats() {
       filters.delete(c.id); saveCats(cats.filter(x => x.id !== c.id)); } }, icon('plus')))));
 }
 async function openSettings() {
-  renderCats(); $('#set-status').textContent = ''; const d = await kvGet('backup');
+  renderCats(); $('#set-status').textContent = ''; const d = lastBackup;
   $('#last-backup').textContent = d ? 'Dernière copie : ' + new Date(d).toLocaleDateString('fr-FR', { dateStyle: 'long' }) + '.' : 'Aucune copie pour l’instant.';
   $('#settings').showModal();
 }
@@ -290,15 +300,15 @@ function fromData(s) {
   const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(s || ''); if (!m) return null;
   return new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: m[1] });
 }
-async function backup() {
-  const say = t => { $('#set-status').textContent = t; };
+async function backup(say) {
+  const at = Date.now();
   try {
     say('Je prépare la copie…');
     const data = { app: 'livre-vegan', version: 1, cats, recipes: await Promise.all(recipes.map(async r => ({ ...r, photo: r.photo ? await toData(r.photo) : null }))) };
     const file = new File([JSON.stringify(data)], `livre-vegan-${new Date().toLocaleDateString('sv')}.json`, { type: 'application/json' });
     if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
     else { const u = URL.createObjectURL(file); h('a', { href: u, download: file.name }).click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
-    await kvSet('backup', Date.now()); say(`Copie de ${recipes.length} recette${recipes.length > 1 ? 's' : ''} créée.`);
+    await kvSet('backup', at); lastBackup = at; renderReminder(); say(`Copie de ${recipes.length} recette${recipes.length > 1 ? 's' : ''} créée.`);
   } catch (e) { say(e.name === 'AbortError' ? 'Sauvegarde annulée.' : e.name === 'NotAllowedError' ? 'La copie est prête : touche encore « Sauvegarder ».' : 'La copie n’a pas pu être créée. Réessaie.'); }
 }
 async function restore(file) {
@@ -313,12 +323,13 @@ async function restore(file) {
       const same = nextCats.find(x => x.id === c.id) || nextCats.find(x => x.name === plain(c.name));
       if (same) map.set(c.id, same.id); else { nextCats.push({ id: c.id, name: plain(c.name) }); map.set(c.id, c.id); } }
     const list = d.recipes.filter(r => r && str(r.id) && str(r.title)).map(r => {
-      const o = { id: r.id, created: Number(r.created) || Date.now(), fav: !!r.fav, tested: !!r.tested, photo: fromData(r.photo), cats: [...new Set((Array.isArray(r.cats) ? r.cats : []).map(c => map.get(c)).filter(Boolean))] };
+      const o = { id: r.id, created: Number(r.created) || Date.now(), fav: !!r.fav, tested: !!r.tested, updated: Number(r.updated) || 0, photo: fromData(r.photo), cats: [...new Set((Array.isArray(r.cats) ? r.cats : []).map(c => map.get(c)).filter(Boolean))] };
       for (const k of Object.keys(F)) o[k] = str(r[k]); return o; });
     const clash = list.filter(r => recipes.some(x => x.id === r.id)).length;
     if (clash && !confirm(`${clash} recette${clash > 1 ? 's sont déjà dans ton livre et seront remplacées' : ' est déjà dans ton livre et sera remplacée'} par la version de la copie. Continuer ?`)) return say('Restauration annulée.');
     const rows = await Promise.all(list.map(pack));
     await tx(['recipes', 'kv'], 'readwrite', t => { rows.forEach(r => t.objectStore('recipes').put(r)); t.objectStore('kv').put(nextCats, 'cats'); });
+    if (!recipes.length) { lastBackup = Date.now(); await kvSet('backup', lastBackup); }
     list.forEach(replace); cats = nextCats; renderCats(); route(); say(`${list.length} recette${list.length > 1 ? 's restaurées' : ' restaurée'}.`);
   } catch (e) { console.error(e); say('La restauration a échoué. Tes recettes actuelles n’ont pas changé.'); }
 }
@@ -328,7 +339,9 @@ $('#add').onclick = () => openForm();
 $('#search').oninput = renderHome;
 $('#open-settings').onclick = openSettings;
 $('#set-close').onclick = () => $('#settings').close();
-$('#export').onclick = backup;
+$('#export').onclick = () => backup(t => { $('#set-status').textContent = t; });
+$('#remind-save').onclick = () => backup(t => { $('#remind-text').textContent = t; });
+$('#remind-later').onclick = async () => { snooze = Date.now() + 3 * DAY; renderReminder(); try { await kvSet('snooze', snooze); } catch (e) { console.error(e); } };
 $('#import').onclick = () => $('#import-file').click();
 $('#import-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restore(f); };
 $('#cat-add').onsubmit = e => { e.preventDefault(); const name = $('#cat-new').value.trim(); if (!name) return; $('#cat-new').value = ''; saveCats([...cats, { id: uid(), name }]); };
@@ -352,7 +365,7 @@ $('#f-nophoto').onclick = () => { manual = true; setPhoto(null); };
 addEventListener('hashchange', route);
 
 try {
-  [recipes, cats] = await Promise.all([tx('recipes', 'readonly', t => t.objectStore('recipes').getAll()), kvGet('cats')]);
+  [recipes, cats, lastBackup = 0, snooze = 0] = await Promise.all([tx('recipes', 'readonly', t => t.objectStore('recipes').getAll()), kvGet('cats'), kvGet('backup'), kvGet('snooze')]);
   recipes = recipes.map(unpack);
   if (!cats) { cats = DEFAULT_CATS.map(name => ({ id: uid(), name })); await kvSet('cats', cats); }
   else if (cats.some(c => plain(c.name) !== c.name)) { cats = cats.map(c => ({ ...c, name: plain(c.name) })); await kvSet('cats', cats); }

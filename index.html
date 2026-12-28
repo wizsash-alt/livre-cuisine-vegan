@@ -36,6 +36,13 @@
   <aside id="install" hidden>
     <p><strong>Installe l’appli avant d’ajouter tes recettes.</strong> Dans Safari, touche Partager, puis « Sur l’écran d’accueil ». Ouvre-la ensuite depuis son icône : ses recettes sont rangées à part de celles de Safari.</p>
   </aside>
+  <aside id="remind" aria-label="Rappel de sauvegarde" hidden>
+    <p id="remind-text" role="status"></p>
+    <div class="wrap">
+      <button type="button" id="remind-save" class="primary">Sauvegarder</button>
+      <button type="button" id="remind-later">Plus tard</button>
+    </div>
+  </aside>
   <input type="search" id="search" placeholder="Rechercher" aria-label="Chercher une recette" enterkeyhint="search" autocomplete="off">
   <div id="chips" role="group" aria-label="Filtrer par catégorie"></div>
   <p id="count" class="sr" aria-live="polite"></p>

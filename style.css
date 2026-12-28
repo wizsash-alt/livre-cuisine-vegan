@@ -25,6 +25,8 @@ main{max-width:900px;margin:auto}
 .top h1{font-size:34px}.top .icon{background:none;margin-right:-11px}
 #install{border-left:2px solid var(--beet);padding-left:14px;margin-bottom:20px;font-size:15px;color:var(--soft)}
 #install p{margin:0}#install strong{color:var(--ink);font-weight:500;display:block}
+#remind{background:var(--fill);border-radius:14px;padding:16px;margin-bottom:18px;font-size:15px}#remind p{margin:0 0 12px}
+#remind-later{background:none}
 #chips{display:flex;gap:22px;overflow-x:auto;margin:10px calc(var(--gap)*-1) 18px;padding:0 var(--gap);scrollbar-width:none}
 #chips::-webkit-scrollbar{display:none}
 #chips button{flex:none;white-space:nowrap;background:none;border-radius:0;padding:0;color:var(--soft);box-shadow:none}
