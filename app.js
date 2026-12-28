@@ -1,3 +1,4 @@
+import { findIngredients } from './ingredients.js';
 const $ = s => document.querySelector(s);
 const DEFAULT_CATS = ['Salé','Sucré','Pains','Petit-déj','Apéro','Entrées & salades','Soupes','Plats','Desserts','Goûters','Sauces','Fromages végétaux','Boissons'];
 // La première version mettait un emoji devant ces noms ; ceux créés à la main ne changent pas.
@@ -26,7 +27,7 @@ const putRecipe = async r => { const row = await pack(r); return tx('recipes', '
 const kvSet = (k, v) => tx('kv', 'readwrite', t => t.objectStore('kv').put(v, k));
 const kvGet = k => tx('kv', 'readonly', t => t.objectStore('kv').get(k));
 
-let recipes = [], cats = [], filters = new Set(), wake = null, lastBackup = 0, snooze = 0;
+let recipes = [], cats = [], filters = new Set(), wake = null, lastBackup = 0, snooze = 0, shop = [], tab = '';
 
 /* ---------- Petits outils ---------- */
 function h(tag, props = {}, ...kids) {
@@ -71,29 +72,33 @@ function renderReminder() {
   if (due) $('#remind-text').textContent = `${n} recette${n > 1 ? 's ne sont' : ' n’est'} pas encore dans ta sauvegarde. Garde une copie dans iCloud Drive pour ne rien perdre.`;
 }
 function renderHome() {
-  renderReminder();
+  const redo = tab === 'refaire', base = redo ? recipes.filter(r => r.redo) : recipes;
+  $('#home-title').textContent = redo ? 'À refaire' : 'Mon livre vegan';
+  $('#open-settings').hidden = $('#add').hidden = redo;
+  renderReminder(); if (redo) $('#remind').hidden = true;
   const box = $('#chips'), x = box.scrollLeft;
-  const used = id => recipes.filter(r => r.cats.includes(id)).length;
+  const used = id => base.filter(r => r.cats.includes(id)).length;
   const chip = (id, label, show) => (show || filters.has(id)) && h('button', { type: 'button', className: 'chip', 'aria-pressed': String(filters.has(id)), onclick: () => toggleFilter(id) }, label);
   box.replaceChildren(
     h('button', { type: 'button', className: 'chip', 'aria-pressed': String(!filters.size), onclick: () => { filters.clear(); renderHome(); } }, 'Tout'),
-    ...[chip('fav', 'Favoris', recipes.some(r => r.fav)), chip('todo', 'À tester', recipes.some(r => !r.tested)),
+    ...[chip('fav', 'Favoris', base.some(r => r.fav)), chip('todo', 'À tester', base.some(r => !r.tested)),
       ...cats.map(c => chip(c.id, c.name, used(c.id)))].filter(Boolean));
-  box.hidden = $('#search').hidden = !recipes.length;
+  box.hidden = $('#search').hidden = !base.length;
   box.scrollLeft = x;
 
   const words = norm($('#search').value).split(/\s+/).filter(Boolean);
-  const list = recipes.filter(r => {
+  const list = base.filter(r => {
     for (const f of filters) if (f === 'fav' ? !r.fav : f === 'todo' ? r.tested : !r.cats.includes(f)) return false;
     if (!words.length) return true;
     const hay = norm([r.title, r.desc, r.ing, r.steps, r.notes, ...catNames(r)].join(' '));
     return words.every(w => hay.includes(w));
   }).sort((a, b) => b.created - a.created);
 
-  $('#count').textContent = recipes.length ? `${list.length} recette${list.length > 1 ? 's' : ''}` : '';
-  $('#grid').replaceChildren(...(list.length ? list.map(card) : [recipes.length
+  $('#count').textContent = base.length ? `${list.length} recette${list.length > 1 ? 's' : ''}` : '';
+  $('#grid').replaceChildren(...(list.length ? list.map(card) : [base.length
     ? h('div', { className: 'empty' }, h('h2', {}, 'Aucune recette ici'), h('p', {}, 'Aucune ne correspond à tous ces critères.'),
         h('button', { type: 'button', onclick: () => { filters.clear(); $('#search').value = ''; renderHome(); } }, 'Tout afficher'))
+    : redo ? h('div', { className: 'empty' }, h('h2', {}, 'Rien à refaire pour l’instant'), h('p', {}, 'Quand une recette t’a plu, ouvre-la et touche « À refaire ». Tu la retrouveras ici.'))
     : h('div', { className: 'empty' }, h('h2', {}, 'Ta première recette'), h('p', {}, 'Sur Instagram, touche Partager puis « Copier le lien ». Reviens ici et touche le bouton +.'))]));
 }
 function card(r) {
@@ -112,7 +117,7 @@ function renderDetail(r) {
     h('div', { className: 'hero' + (r.photo ? '' : ' none') },
       r.photo ? h('img', { src: photoUrl(r), alt: r.title }) : icon('leaf', 'leaf'),
       h('nav', {},
-        h('button', { type: 'button', className: 'icon', 'aria-label': 'Retour aux recettes', onclick: goHome }, icon('back')),
+        h('button', { type: 'button', className: 'icon', 'aria-label': 'Retour aux recettes', onclick: goBack }, icon('back')),
         h('button', { type: 'button', className: 'icon', 'aria-label': 'Favori', 'aria-pressed': String(!!r.fav), onclick: () => flag('fav') }, icon('heart')),
         h('button', { type: 'button', onclick: () => openForm(r) }, 'Modifier'))),
     h('div', { className: 'content' },
@@ -120,6 +125,8 @@ function renderDetail(r) {
       h('p', { className: 'meta' }, [r.time, r.serv, ...catNames(r)].filter(Boolean).join(', ')),
       h('div', { className: 'wrap' },
         link && h('a', { className: 'link', href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Voir la vidéo'),
+        h('button', { type: 'button', onclick: () => openIngredients(r) }, 'Ajouter à la liste de courses'),
+        h('button', { type: 'button', className: 'chip', 'aria-pressed': String(!!r.redo), onclick: () => flag('redo') }, 'À refaire'),
         h('button', { type: 'button', onclick: () => flag('tested') }, r.tested ? '✓ Testée' : 'Marquer testée'),
         'wakeLock' in navigator && h('button', { type: 'button', id: 'wake', 'aria-pressed': String(!!wake), onclick: toggleWake }, wakeLabel())),
       r.desc && section('Description', h('p', { className: 'prose' }, r.desc)),
@@ -132,7 +139,7 @@ const replace = r => { const i = recipes.findIndex(x => x.id === r.id); i < 0 ? 
 async function remove(r) {
   if (!confirm(`Supprimer « ${r.title} » ? Tu ne pourras pas la récupérer.`)) return;
   try { await tx('recipes', 'readwrite', t => t.objectStore('recipes').delete(r.id)); } catch (e) { return fail(e); }
-  recipes = recipes.filter(x => x.id !== r.id); goHome();
+  recipes = recipes.filter(x => x.id !== r.id); goBack();
 }
 const wakeLabel = () => wake ? 'Écran gardé allumé' : 'Garder l’écran allumé';
 async function toggleWake() {
@@ -145,19 +152,68 @@ async function toggleWake() {
 function showWake() { const b = $('#wake'); if (b) { b.textContent = wakeLabel(); b.setAttribute('aria-pressed', String(!!wake)); } }
 
 /* ---------- Navigation ---------- */
-let homeScroll = 0, shown = 'home';
-const goHome = () => { location.hash = '#/'; };
+let shown = '';
+const scrolls = {}, goBack = () => { location.hash = '#/' + tab; };
 function route() {
   const id = location.hash.match(/^#\/r\/(.+)/)?.[1], r = id && recipes.find(x => x.id === id);
   if (r) {
-    if (shown === 'home') homeScroll = scrollY;
-    shown = 'detail'; renderDetail(r); $('#home').hidden = true; $('#detail').hidden = false; scrollTo(0, 0);
+    if (shown === 'list') scrolls[tab] = scrollY;
+    shown = 'detail'; renderDetail(r); $('#home').hidden = $('#shop').hidden = $('#tabs').hidden = true; $('#detail').hidden = false; scrollTo(0, 0);
   } else {
     wake?.release();
-    renderHome(); $('#detail').hidden = true; $('#home').hidden = false;
-    if (shown !== 'home') scrollTo(0, homeScroll);
-    shown = 'home';
+    if (shown === 'list') scrolls[tab] = scrollY;
+    const next = location.hash.match(/^#\/(refaire|courses)$/)?.[1] || '';
+    if (next !== tab) { filters.clear(); $('#search').value = ''; }
+    tab = next; shown = 'list';
+    for (const a of document.querySelectorAll('#tabs a')) a.getAttribute('href') === '#/' + tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current');
+    tab === 'courses' ? renderShop() : renderHome();
+    $('#home').hidden = tab === 'courses'; $('#shop').hidden = tab !== 'courses'; $('#detail').hidden = true; $('#tabs').hidden = false;
+    scrollTo(0, scrolls[tab] || 0);
   }
+}
+
+/* ---------- Liste de courses ---------- */
+async function saveShop(next) {
+  const old = shop; shop = next; renderShop();
+  try { await kvSet('shop', next); return true; } catch (e) { shop = old; renderShop(); fail(e); return false; }
+}
+function shopBadge() { const n = shop.filter(i => !i.done).length; $('#shop-count').textContent = n ? ` (${n})` : ''; }
+function renderShop() {
+  shopBadge();
+  const groups = new Map();
+  for (const i of shop) { const k = i.rid || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); }
+  const row = i => h('li', { className: 'item' },
+    h('label', {}, h('input', { type: 'checkbox', checked: i.done, onchange: () => saveShop(shop.map(x => x.id === i.id ? { ...x, done: !x.done } : x)) }), h('span', {}, i.text)),
+    h('button', { type: 'button', className: 'icon', 'aria-label': 'Retirer ' + i.text, onclick: () => saveShop(shop.filter(x => x.id !== i.id)) }, icon('plus')));
+  $('#shop-list').replaceChildren(...(shop.length ? [...groups].map(([rid, items]) => h('section', {},
+      h('h2', {}, rid && recipes.some(r => r.id === rid) ? h('a', { href: '#/r/' + rid }, items[0].from) : items[0].from || 'Autres articles'),
+      h('ul', { className: 'ing' }, items.map(row))))
+    : [h('div', { className: 'empty' }, h('h2', {}, 'Ta liste est vide'), h('p', {}, 'Ouvre une recette et touche « Ajouter à la liste de courses », ou écris un article ci-dessus.'))]));
+  $('#shop-clear').hidden = !shop.some(i => i.done);
+}
+let ingFor = null;
+function ingRow(text = '') {
+  return h('li', {},
+    h('label', { className: 'tick' }, h('input', { type: 'checkbox', checked: true, 'aria-label': 'Prendre cette ligne' })),
+    h('input', { type: 'text', value: text, maxLength: 120, 'aria-label': 'Ingrédient', autocomplete: 'off' }));
+}
+function openIngredients(r) {
+  ingFor = r; const own = lines(r.ing), found = own.length ? own : findIngredients(r.desc);
+  $('#ing-hint').textContent = own.length ? 'Décoche ce que tu as déjà.'
+    : found.length ? 'Trouvés dans la description. Vérifie-les, corrige si besoin et décoche ce que tu as déjà.'
+    : r.desc ? 'Je n’ai pas trouvé d’ingrédients dans la description. Écris-les ici.' : 'Cette recette n’a pas de description. Écris les ingrédients ici.';
+  $('#ing-err').textContent = '';
+  $('#ing-rows').replaceChildren(...(found.length ? found : ['', '', '']).map(ingRow));
+  $('#ing-dlg').showModal(); $('#ing-dlg').scrollTop = 0;
+}
+async function addIngredients(e) {
+  e.preventDefault();
+  const r = ingFor, texts = [...document.querySelectorAll('#ing-rows li')].filter(l => l.querySelector('[type=checkbox]').checked).map(l => l.querySelector('[type=text]').value.trim()).filter(Boolean);
+  if (!texts.length) { $('#ing-err').textContent = 'Coche ou écris au moins un ingrédient.'; return; }
+  // Un ingrédient de cette recette encore à acheter n'est pas ajouté deux fois.
+  const fresh = [...new Set(texts)].filter(t => !shop.some(i => i.rid === r.id && !i.done && i.text === t));
+  if (fresh.length && !await saveShop([...shop, ...fresh.map(text => ({ id: uid(), text, done: false, rid: r.id, from: r.title }))])) return;
+  $('#ing-dlg').close(); location.hash = '#/courses';
 }
 
 /* ---------- Récupération depuis le lien ---------- */
@@ -272,7 +328,7 @@ async function save(e) {
   if (!$('#f-name').value.trim()) { nameError(true); $('#f-name').focus(); return; }
   saving(true);
   if (pending) { const me = seq; await pending; if (me !== seq) return saving(false); }
-  const r = { created: Date.now(), fav: false, tested: false, ...edit, id: edit?.id || uid(), cats: picked(), photo, updated: Date.now() };
+  const r = { created: Date.now(), fav: false, tested: false, redo: false, ...edit, id: edit?.id || uid(), cats: picked(), photo, updated: Date.now() };
   for (const [k, s] of Object.entries(F)) r[k] = $(s).value.trim();
   try { await putRecipe(r); } catch (err) { saving(false); return fail(err); }
   replace(r); seq++; $('#form-dlg').close(); saving(false);
@@ -304,7 +360,7 @@ async function backup(say) {
   const at = Date.now();
   try {
     say('Je prépare la copie…');
-    const data = { app: 'livre-vegan', version: 1, cats, recipes: await Promise.all(recipes.map(async r => ({ ...r, photo: r.photo ? await toData(r.photo) : null }))) };
+    const data = { app: 'livre-vegan', version: 1, cats, shop, recipes: await Promise.all(recipes.map(async r => ({ ...r, photo: r.photo ? await toData(r.photo) : null }))) };
     const file = new File([JSON.stringify(data)], `livre-vegan-${new Date().toLocaleDateString('sv')}.json`, { type: 'application/json' });
     if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
     else { const u = URL.createObjectURL(file); h('a', { href: u, download: file.name }).click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
@@ -323,14 +379,16 @@ async function restore(file) {
       const same = nextCats.find(x => x.id === c.id) || nextCats.find(x => x.name === plain(c.name));
       if (same) map.set(c.id, same.id); else { nextCats.push({ id: c.id, name: plain(c.name) }); map.set(c.id, c.id); } }
     const list = d.recipes.filter(r => r && str(r.id) && str(r.title)).map(r => {
-      const o = { id: r.id, created: Number(r.created) || Date.now(), fav: !!r.fav, tested: !!r.tested, updated: Number(r.updated) || 0, photo: fromData(r.photo), cats: [...new Set((Array.isArray(r.cats) ? r.cats : []).map(c => map.get(c)).filter(Boolean))] };
+      const o = { id: r.id, created: Number(r.created) || Date.now(), fav: !!r.fav, tested: !!r.tested, redo: !!r.redo, updated: Number(r.updated) || 0, photo: fromData(r.photo), cats: [...new Set((Array.isArray(r.cats) ? r.cats : []).map(c => map.get(c)).filter(Boolean))] };
       for (const k of Object.keys(F)) o[k] = str(r[k]); return o; });
     const clash = list.filter(r => recipes.some(x => x.id === r.id)).length;
     if (clash && !confirm(`${clash} recette${clash > 1 ? 's sont déjà dans ton livre et seront remplacées' : ' est déjà dans ton livre et sera remplacée'} par la version de la copie. Continuer ?`)) return say('Restauration annulée.');
-    const rows = await Promise.all(list.map(pack));
-    await tx(['recipes', 'kv'], 'readwrite', t => { rows.forEach(r => t.objectStore('recipes').put(r)); t.objectStore('kv').put(nextCats, 'cats'); });
+    const items = (Array.isArray(d.shop) ? d.shop : []).filter(i => i && str(i.id) && str(i.text) && !shop.some(x => x.id === i.id))
+      .map(i => ({ id: i.id, text: i.text, done: !!i.done, rid: str(i.rid), from: str(i.from) }));
+    const nextShop = [...shop, ...items], rows = await Promise.all(list.map(pack));
+    await tx(['recipes', 'kv'], 'readwrite', t => { rows.forEach(r => t.objectStore('recipes').put(r)); t.objectStore('kv').put(nextCats, 'cats'); t.objectStore('kv').put(nextShop, 'shop'); });
     if (!recipes.length) { lastBackup = Date.now(); await kvSet('backup', lastBackup); }
-    list.forEach(replace); cats = nextCats; renderCats(); route(); say(`${list.length} recette${list.length > 1 ? 's restaurées' : ' restaurée'}.`);
+    list.forEach(replace); cats = nextCats; shop = nextShop; shopBadge(); renderCats(); route(); say(`${list.length} recette${list.length > 1 ? 's restaurées' : ' restaurée'}.`);
   } catch (e) { console.error(e); say('La restauration a échoué. Tes recettes actuelles n’ont pas changé.'); }
 }
 
@@ -362,14 +420,19 @@ $('#f-file').onchange = async e => {
   try { const b = await shrink(f); if ($('#form-dlg').open && owner === edit) setPhoto(b); } catch { status('Cette photo ne s’ouvre pas. Essaie avec une autre.'); }
 };
 $('#f-nophoto').onclick = () => { manual = true; setPhoto(null); };
+$('#shop-add').onsubmit = e => { e.preventDefault(); const text = $('#shop-new').value.trim(); if (!text) return; $('#shop-new').value = ''; saveShop([...shop, { id: uid(), text, done: false, rid: '', from: '' }]); };
+$('#shop-clear').onclick = () => saveShop(shop.filter(i => !i.done));
+$('#ing-form').onsubmit = addIngredients;
+$('#ing-cancel').onclick = () => $('#ing-dlg').close();
+$('#ing-more').onclick = () => { const l = ingRow(); $('#ing-rows').append(l); l.querySelector('[type=text]').focus(); };
 addEventListener('hashchange', route);
 
 try {
-  [recipes, cats, lastBackup = 0, snooze = 0] = await Promise.all([tx('recipes', 'readonly', t => t.objectStore('recipes').getAll()), kvGet('cats'), kvGet('backup'), kvGet('snooze')]);
+  [recipes, cats, lastBackup = 0, snooze = 0, shop = []] = await Promise.all([tx('recipes', 'readonly', t => t.objectStore('recipes').getAll()), kvGet('cats'), kvGet('backup'), kvGet('snooze'), kvGet('shop')]);
   recipes = recipes.map(unpack);
   if (!cats) { cats = DEFAULT_CATS.map(name => ({ id: uid(), name })); await kvSet('cats', cats); }
   else if (cats.some(c => plain(c.name) !== c.name)) { cats = cats.map(c => ({ ...c, name: plain(c.name) })); await kvSet('cats', cats); }
-  route();
+  shopBadge(); route();
 } catch (e) {
   console.error(e); $('#grid').textContent = 'Impossible d’ouvrir ton livre. Si tu es en navigation privée, ouvre l’appli normalement.'; $('#add').disabled = true;
 }

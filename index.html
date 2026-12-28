@@ -7,9 +7,8 @@
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Mon livre vegan</title>
-<meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#faf3e6" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#1a1613" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#faf3e6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Livre vegan">
@@ -25,12 +24,15 @@
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z"/></symbol>
   <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19C4 10 9 4.500 20 4c.5 10-5 15.500-13 14M5 21c1-5 4-8.500 9-11"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6.500C9.500 5 6.500 4.500 3.500 5v13.500c3-.5 6 0 8.500 1.500 2.500-1.500 5.500-2 8.500-1.500V5c-3-.5-6 0-8.500 1.500zV20"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M19.500 12a7.500 7.500 0 1 1-2.200-5.300L19.500 9M19.500 4v5h-5"/></symbol>
+  <symbol id="i-basket" viewBox="0 0 24 24"><path d="M3.500 10h17l-1.800 9.500H5.300zM8 10l3-6M16 10l-3-6"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
 </svg>
 
 <main id="home">
   <header class="top">
-    <h1>Mon livre vegan</h1>
+    <h1 id="home-title">Mon livre vegan</h1>
     <button class="icon" id="open-settings" type="button" aria-label="Réglages et sauvegarde"><svg aria-hidden="true"><use href="#i-gear"/></svg></button>
   </header>
   <aside id="install" hidden>
@@ -50,7 +52,39 @@
   <button id="add" type="button" aria-label="Ajouter une recette"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
 </main>
 
+<main id="shop" hidden>
+  <header class="top"><h1>Mes courses</h1></header>
+  <form id="shop-add" class="row">
+    <input id="shop-new" type="text" maxlength="120" placeholder="Ajouter un article" aria-label="Ajouter un article" autocomplete="off" enterkeyhint="done">
+    <button>Ajouter</button>
+  </form>
+  <div id="shop-list"></div>
+  <button type="button" id="shop-clear" class="text danger" hidden>Retirer les articles cochés</button>
+</main>
+
 <main id="detail" hidden></main>
+
+<nav id="tabs" aria-label="Onglets">
+  <a href="#/"><svg aria-hidden="true"><use href="#i-book"/></svg>Recettes</a>
+  <a href="#/refaire"><svg aria-hidden="true"><use href="#i-redo"/></svg>À refaire</a>
+  <a href="#/courses"><svg aria-hidden="true"><use href="#i-basket"/></svg><span>Courses<span id="shop-count"></span></span></a>
+</nav>
+
+<dialog id="ing-dlg" aria-labelledby="ing-title">
+  <form id="ing-form" novalidate>
+    <header class="bar">
+      <button type="button" id="ing-cancel" class="text">Annuler</button>
+      <h2 id="ing-title">Liste de courses</h2>
+      <button type="submit" class="primary">Ajouter</button>
+    </header>
+    <div class="body">
+      <p id="ing-hint" class="hint"></p>
+      <ul id="ing-rows"></ul>
+      <button type="button" id="ing-more">Ajouter une ligne</button>
+      <p id="ing-err" class="error" role="alert"></p>
+    </div>
+  </form>
+</dialog>
 
 <dialog id="form-dlg" closedby="none" aria-labelledby="form-title">
   <form id="form" novalidate>
