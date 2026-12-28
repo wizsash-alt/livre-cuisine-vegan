@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' blob: data:; connect-src 'self' https://api.microlink.io https://images.weserv.nl; object-src 'none'; base-uri 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Mon livre vegan</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#eef3e3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141a12" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Livre vegan">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-512.png">
+<link rel="stylesheet" href="style.css">
+<script src="app.js" type="module"></script>
+</head>
+<body>
+<svg hidden>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+</svg>
+
+<main id="home">
+  <header class="top">
+    <h1>Mon livre vegan</h1>
+    <button class="icon" id="open-settings" type="button" aria-label="Réglages et sauvegarde"><svg aria-hidden="true"><use href="#i-gear"/></svg></button>
+  </header>
+  <aside id="install" hidden>
+    <p><strong>Installe l’appli avant d’ajouter tes recettes.</strong> Dans Safari, touche Partager, puis « Sur l’écran d’accueil ». Ouvre-la ensuite depuis son icône : ses recettes sont rangées à part de celles de Safari.</p>
+  </aside>
+  <input type="search" id="search" placeholder="Un titre, un ingrédient…" aria-label="Chercher une recette" enterkeyhint="search" autocomplete="off">
+  <div id="chips" role="group" aria-label="Filtrer par catégorie"></div>
+  <p id="count" aria-live="polite"></p>
+  <div id="grid"></div>
+  <button id="add" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg>Ajouter une recette</button>
+</main>
+
+<main id="detail" hidden></main>
+
+<dialog id="form-dlg" closedby="none" aria-labelledby="form-title">
+  <form id="form" novalidate>
+    <header class="bar">
+      <button type="button" id="form-cancel" class="text">Annuler</button>
+      <h2 id="form-title">Nouvelle recette</h2>
+      <button type="submit" id="form-save" class="primary">Enregistrer</button>
+    </header>
+    <div class="body">
+      <label for="f-url">Lien de la vidéo</label>
+      <div class="row">
+        <input id="f-url" type="url" inputmode="url" placeholder="https://www.instagram.com/reel/…" autocomplete="off" autocapitalize="off">
+        <button type="button" id="f-paste">Coller</button>
+      </div>
+      <p id="f-status" class="hint" aria-live="polite">Colle un lien Instagram : l’image et la légende se remplissent toutes seules.</p>
+
+      <div id="photo-row">
+        <div id="f-preview"></div>
+        <div class="stack">
+          <button type="button" id="f-refetch">Récupérer l’image</button>
+          <button type="button" id="f-pick">Choisir une photo</button>
+          <button type="button" id="f-nophoto" class="danger" hidden>Retirer l’image</button>
+          <input type="file" id="f-file" accept="image/*" hidden>
+        </div>
+      </div>
+
+      <label for="f-name">Titre</label>
+      <input id="f-name" type="text" maxlength="140" aria-describedby="f-name-err" autocomplete="off">
+      <p id="f-name-err" class="error" hidden>Donne un titre à ta recette pour l’enregistrer.</p>
+
+      <fieldset><legend>Catégories</legend><div id="f-cats" class="wrap"></div></fieldset>
+
+      <label for="f-desc">Description</label>
+      <textarea id="f-desc" rows="4"></textarea>
+      <label for="f-ing">Ingrédients <small>un par ligne</small></label>
+      <textarea id="f-ing" rows="4" placeholder="200 g de pois chiches&#10;1 c. à s. de tahini"></textarea>
+      <label for="f-steps">Étapes <small>une par ligne</small></label>
+      <textarea id="f-steps" rows="4"></textarea>
+      <div class="two">
+        <div><label for="f-time">Temps</label><input id="f-time" type="text" placeholder="45 min" autocomplete="off"></div>
+        <div><label for="f-serv">Portions</label><input id="f-serv" type="text" placeholder="4 personnes" autocomplete="off"></div>
+      </div>
+      <label for="f-notes">Mes notes</label>
+      <textarea id="f-notes" rows="3" placeholder="Moins de sel la prochaine fois…"></textarea>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="settings" aria-labelledby="set-title">
+  <header class="bar">
+    <span></span>
+    <h2 id="set-title">Réglages</h2>
+    <button type="button" id="set-close" class="primary">Terminé</button>
+  </header>
+  <div class="body">
+    <h3>Sauvegarde</h3>
+    <p class="hint">Tes recettes sont uniquement sur cet iPhone. Si tu supprimes l’appli, elles partent avec. Garde une copie dans Fichiers ou iCloud Drive.</p>
+    <p id="last-backup" class="hint"></p>
+    <div class="wrap">
+      <button type="button" id="export" class="primary">Sauvegarder mes recettes</button>
+      <button type="button" id="import">Restaurer une copie</button>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+    </div>
+    <p id="set-status" class="hint" role="status"></p>
+    <h3>Catégories</h3>
+    <ul id="cat-list"></ul>
+    <form id="cat-add" class="row">
+      <input id="cat-new" type="text" maxlength="30" placeholder="Nouvelle catégorie" aria-label="Nouvelle catégorie" autocomplete="off">
+      <button>Ajouter</button>
+    </form>
+  </div>
+</dialog>
+</body>
+</html>

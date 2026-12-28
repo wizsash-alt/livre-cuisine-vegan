@@ -1,0 +1,360 @@
+const $ = s => document.querySelector(s);
+const DEFAULT_CATS = ['🥘 Salé','🍓 Sucré','🥖 Pains','🥣 Petit-déj','🫒 Apéro','🥗 Entrées & salades','🍲 Soupes','🍝 Plats','🍰 Desserts','🍪 Goûters','🥫 Sauces','🧀 Fromages végétaux','🥤 Boissons'];
+const uid = () => crypto.randomUUID();
+
+/* ---------- Stockage sur l'iPhone (IndexedDB) ---------- */
+const dbp = new Promise((ok, ko) => {
+  const r = indexedDB.open('livre-vegan', 1);
+  r.onupgradeneeded = () => { r.result.createObjectStore('recipes', { keyPath: 'id' }); r.result.createObjectStore('kv'); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error);
+});
+// Une écriture n'est confirmée qu'à la fin de la transaction.
+async function tx(stores, mode, fn) {
+  const t = (await dbp).transaction(stores, mode);
+  return new Promise((ok, ko) => {
+    const req = fn(t);
+    t.oncomplete = () => ok(req?.result);
+    t.onerror = t.onabort = () => ko(t.error || new Error('Écriture impossible'));
+  });
+}
+// Safari refuse parfois les Blob dans IndexedDB : on range les octets bruts.
+const pack = async r => ({ ...r, photo: r.photo ? { type: r.photo.type, bytes: await r.photo.arrayBuffer() } : null });
+const unpack = r => ({ ...r, photo: r.photo ? new Blob([r.photo.bytes], { type: r.photo.type }) : null });
+const putRecipe = async r => { const row = await pack(r); return tx('recipes', 'readwrite', t => t.objectStore('recipes').put(row)); };
+const kvSet = (k, v) => tx('kv', 'readwrite', t => t.objectStore('kv').put(v, k));
+const kvGet = k => tx('kv', 'readonly', t => t.objectStore('kv').get(k));
+
+let recipes = [], cats = [], filters = new Set(), wake = null;
+
+/* ---------- Petits outils ---------- */
+function h(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e && k !== 'list') e[k] = v;
+    else if (v !== null && v !== undefined) e.setAttribute(k, v);
+  }
+  e.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  return e;
+}
+function icon(name, cls = '') {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('aria-hidden', 'true'); if (cls) s.setAttribute('class', cls);
+  const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  u.setAttribute('href', '#i-' + name); s.append(u); return s;
+}
+const norm = s => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/œ/g, 'oe').toLowerCase();
+const lines = s => (s || '').split('\n').map(x => x.trim()).filter(Boolean);
+const emoji = r => cats.find(c => r.cats.includes(c.id))?.name.match(/\p{Extended_Pictographic}/u)?.[0] || '🌱';
+const catNames = r => cats.filter(c => r.cats.includes(c.id)).map(c => c.name);
+const urls = new Map();
+function photoUrl(r) {
+  const old = urls.get(r.id);
+  if (old?.blob === r.photo) return old.url;
+  if (old) URL.revokeObjectURL(old.url);
+  const url = URL.createObjectURL(r.photo);
+  urls.set(r.id, { blob: r.photo, url }); return url;
+}
+const safeLink = u => { try { const x = new URL(u); return /^https?:$/.test(x.protocol) ? x.href : ''; } catch { return ''; } };
+const fail = e => { console.error(e); alert('Ça n’a pas pu être enregistré. ' + (e?.name === 'QuotaExceededError' ? 'Il n’y a plus assez de place sur l’iPhone.' : 'Réessaie dans un instant.')); };
+
+/* ---------- Accueil ---------- */
+function toggleFilter(id) { filters.has(id) ? filters.delete(id) : filters.add(id); renderHome(); }
+function renderHome() {
+  const box = $('#chips'), x = box.scrollLeft;
+  const used = id => recipes.filter(r => r.cats.includes(id)).length;
+  const chip = (id, label) => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(filters.has(id)), onclick: () => toggleFilter(id) }, label);
+  box.replaceChildren(
+    h('button', { type: 'button', className: 'chip', 'aria-pressed': String(!filters.size), onclick: () => { filters.clear(); renderHome(); } }, 'Tout'),
+    chip('fav', 'Favoris'), chip('todo', 'À tester'),
+    ...cats.map(c => { const n = used(c.id); return chip(c.id, c.name + (n ? ' ' + n : '')); }));
+  box.scrollLeft = x;
+
+  const words = norm($('#search').value).split(/\s+/).filter(Boolean);
+  const list = recipes.filter(r => {
+    for (const f of filters) if (f === 'fav' ? !r.fav : f === 'todo' ? r.tested : !r.cats.includes(f)) return false;
+    if (!words.length) return true;
+    const hay = norm([r.title, r.desc, r.ing, r.steps, r.notes, ...catNames(r)].join(' '));
+    return words.every(w => hay.includes(w));
+  }).sort((a, b) => b.created - a.created);
+
+  $('#count').textContent = recipes.length ? `${list.length} recette${list.length > 1 ? 's' : ''}` : '';
+  $('#grid').replaceChildren(...(list.length ? list.map(card) : [recipes.length
+    ? h('div', { className: 'empty' }, h('h2', {}, 'Aucune recette ici'), h('p', {}, 'Aucune ne correspond à tous ces critères.'),
+        h('button', { type: 'button', onclick: () => { filters.clear(); $('#search').value = ''; renderHome(); } }, 'Tout afficher'))
+    : h('div', { className: 'empty' }, h('h2', {}, 'Ta première recette'), h('p', {}, 'Sur Instagram, touche Partager puis « Copier le lien ». Reviens ici et ajoute-la.'))]));
+}
+function card(r) {
+  return h('a', { className: 'card', href: '#/r/' + r.id },
+    h('div', { className: 'shot' }, r.photo ? h('img', { src: photoUrl(r), alt: '', loading: 'lazy' }) : emoji(r), r.fav && icon('heart', 'fav')),
+    h('h2', {}, r.title),
+    h('p', {}, [r.time, catNames(r)[0]].filter(Boolean).join(', ')));
+}
+
+/* ---------- Fiche recette ---------- */
+function renderDetail(r) {
+  const section = (t, body) => body && h('section', {}, h('h2', {}, t), body);
+  const flag = async (key) => { const n = { ...r, [key]: !r[key] }; try { await putRecipe(n); replace(n); renderDetail(n); } catch (e) { fail(e); } };
+  const ing = lines(r.ing), steps = lines(r.steps), link = safeLink(r.url);
+  $('#detail').replaceChildren(
+    h('div', { className: 'hero' + (r.photo ? '' : ' none') },
+      r.photo ? h('img', { src: photoUrl(r), alt: r.title }) : emoji(r),
+      h('nav', {},
+        h('button', { type: 'button', className: 'icon', 'aria-label': 'Retour aux recettes', onclick: goHome }, icon('back')),
+        h('button', { type: 'button', className: 'icon', 'aria-label': 'Favori', 'aria-pressed': String(!!r.fav), onclick: () => flag('fav') }, icon('heart')),
+        h('button', { type: 'button', onclick: () => openForm(r) }, 'Modifier'))),
+    h('div', { className: 'content' },
+      h('h1', {}, r.title),
+      h('p', { className: 'meta' }, [r.time, r.serv, ...catNames(r)].filter(Boolean).join(', ')),
+      h('div', { className: 'wrap' },
+        link && h('a', { className: 'link', href: link, target: '_blank', rel: 'noopener noreferrer' }, 'Voir la vidéo'),
+        h('button', { type: 'button', onclick: () => flag('tested') }, r.tested ? '✓ Testée' : 'Marquer testée'),
+        'wakeLock' in navigator && h('button', { type: 'button', id: 'wake', 'aria-pressed': String(!!wake), onclick: toggleWake }, wakeLabel())),
+      r.desc && section('Description', h('p', { className: 'prose' }, r.desc)),
+      ing.length > 0 && section('Ingrédients', h('ul', { className: 'ing' }, ing.map(i => h('li', {}, h('label', {}, h('input', { type: 'checkbox' }), h('span', {}, i)))))),
+      steps.length > 0 && section('Étapes', h('ol', { className: 'steps' }, steps.map(s => h('li', {}, s.replace(/^\d+\s*[.)-]\s+/, ''))))),
+      r.notes && section('Mes notes', h('p', { className: 'prose' }, r.notes)),
+      h('div', { className: 'actions' }, h('button', { type: 'button', className: 'danger', onclick: () => remove(r) }, 'Supprimer la recette'))));
+}
+const replace = r => { const i = recipes.findIndex(x => x.id === r.id); i < 0 ? recipes.push(r) : recipes[i] = r; };
+async function remove(r) {
+  if (!confirm(`Supprimer « ${r.title} » ? Tu ne pourras pas la récupérer.`)) return;
+  try { await tx('recipes', 'readwrite', t => t.objectStore('recipes').delete(r.id)); } catch (e) { return fail(e); }
+  recipes = recipes.filter(x => x.id !== r.id); goHome();
+}
+const wakeLabel = () => wake ? 'Écran gardé allumé' : 'Garder l’écran allumé';
+async function toggleWake() {
+  try {
+    if (wake) await wake.release();
+    else { wake = await navigator.wakeLock.request('screen'); wake.addEventListener('release', () => { wake = null; showWake(); }); }
+  } catch { alert('L’iPhone refuse de garder l’écran allumé, souvent à cause du mode économie d’énergie.'); }
+  showWake();
+}
+function showWake() { const b = $('#wake'); if (b) { b.textContent = wakeLabel(); b.setAttribute('aria-pressed', String(!!wake)); } }
+
+/* ---------- Navigation ---------- */
+let homeScroll = 0, shown = 'home';
+const goHome = () => { location.hash = '#/'; };
+function route() {
+  const id = location.hash.match(/^#\/r\/(.+)/)?.[1], r = id && recipes.find(x => x.id === id);
+  if (r) {
+    if (shown === 'home') homeScroll = scrollY;
+    shown = 'detail'; renderDetail(r); $('#home').hidden = true; $('#detail').hidden = false; scrollTo(0, 0);
+  } else {
+    wake?.release();
+    renderHome(); $('#detail').hidden = true; $('#home').hidden = false;
+    if (shown !== 'home') scrollTo(0, homeScroll);
+    shown = 'home';
+  }
+}
+
+/* ---------- Récupération depuis le lien ---------- */
+const timed = (u, ms = 20000) => fetch(u, { signal: AbortSignal.timeout(ms), referrerPolicy: 'no-referrer' });
+const igCode = u => /instagram\.com/.test(u) && !/\/share\//.test(u) ? u.match(/\/(?:p|reels?|tv)\/([\w-]+)/)?.[1] : null;
+async function image(url) {
+  const r = await timed('https://images.weserv.nl/?w=1080&we&output=jpg&q=82&url=' + encodeURIComponent(url));
+  const b = await r.blob();
+  if (!r.ok || !b.type.startsWith('image/')) throw new Error('image');
+  return b;
+}
+const media = code => image(`https://www.instagram.com/p/${code}/media/?size=l`);
+async function preview(url) {
+  const r = await timed('https://api.microlink.io/?url=' + encodeURIComponent(url));
+  const j = await r.json(); if (!r.ok || j.status !== 'success') throw new Error('preview');
+  return j.data;
+}
+export function cleanCaption(s = '') {
+  s = s.trim();
+  const m = s.match(/^[^:]*?(?:likes?|comments?|J’aime|commentaires?)[^:]*?:\s*["“«]\s*([\s\S]*)$/i) || s.match(/^[^:\n]* (?:on|sur) Instagram\s*:\s*["“«]\s*([\s\S]*)$/i);
+  if (m) return m[1].replace(/\s*["”»]\.?\s*$/, '').trim();
+  return /^[\d.,KMk]+ (likes|followers)/.test(s) ? '' : s;
+}
+export function titleFrom(caption) {
+  let t = (caption.split('\n').find(l => /\p{L}{3}/u.test(l)) || '').replace(/#[\p{L}\p{N}_]+/gu, '').replace(/@/g, '').replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').replace(/\s+/g, ' ').trim();
+  const s = t.match(/^(.{8,70}?)(?:[.!?:]\s|\s[-–—|]\s)/u); if (s) t = s[1];
+  if (t.length > 70) t = t.slice(0, 70).replace(/\s\S*$/, '') + '…';
+  return t.replace(/[\s:!.,-]+$/, '');
+}
+
+/* ---------- Formulaire ---------- */
+let edit = null, photo = null, manual = false, seq = 0, pending = null, lastUrl = '', start = '', previewUrl = '';
+const F = { url: '#f-url', title: '#f-name', desc: '#f-desc', ing: '#f-ing', steps: '#f-steps', time: '#f-time', serv: '#f-serv', notes: '#f-notes' };
+const picked = () => [...document.querySelectorAll('#f-cats [aria-pressed=true]')].map(b => b.dataset.id);
+const snapshot = () => JSON.stringify([...Object.values(F).map(s => $(s).value), picked()]);
+let startPhoto = null;
+
+function openForm(r) {
+  edit = r || null; seq++; pending = null; manual = false;
+  $('#form-title').textContent = r ? 'Modifier' : 'Nouvelle recette';
+  for (const [k, s] of Object.entries(F)) $(s).value = r?.[k] || '';
+  lastUrl = r?.url || '';
+  const on = r ? r.cats : [...filters].filter(f => cats.some(c => c.id === f));
+  $('#f-cats').replaceChildren(...cats.map(c => h('button', { type: 'button', className: 'chip', 'data-id': c.id, 'aria-pressed': String(on.includes(c.id)),
+    onclick: e => { const b = e.currentTarget; b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); } }, c.name)));
+  setPhoto(startPhoto = r?.photo || null); nameError(false); saving(false);
+  status(r ? '' : 'Colle un lien Instagram : l’image et la légende se remplissent toutes seules.');
+  start = snapshot(); $('#form-dlg').showModal(); $('#form-dlg').scrollTop = 0;
+}
+const status = t => { $('#f-status').textContent = t; };
+const saving = on => { $('#form-save').disabled = on; $('#form-save').textContent = on ? 'Un instant…' : 'Enregistrer'; };
+function nameError(on) { $('#f-name-err').hidden = !on; $('#f-name').setAttribute('aria-invalid', String(on)); }
+function setPhoto(b) {
+  photo = b; if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = b ? URL.createObjectURL(b) : '';
+  $('#f-preview').className = '';
+  $('#f-preview').replaceChildren(b ? h('img', { src: previewUrl, alt: 'Image de la recette' }) : '🌱');
+  $('#f-nophoto').hidden = !b;
+}
+function closeForm() {
+  if ((snapshot() !== start || photo !== startPhoto) && !confirm('Quitter sans enregistrer ? Ce que tu as écrit sera perdu.')) return;
+  seq++; $('#form-dlg').close();
+}
+function lookup(force) {
+  const raw = $('#f-url').value.trim(), url = safeLink(raw.match(/https?:\/\/\S+/)?.[0] || (/^(www\.)?instagram\.com\//.test(raw) ? 'https://' + raw : ''));
+  if (!url) { if (raw || force) status('Ce lien n’est pas complet. Il doit commencer par https://'); return; }
+  if (url !== raw) $('#f-url').value = url;
+  if (!force && url === lastUrl) return;
+  lastUrl = url; if (force) manual = false;
+  const me = ++seq, live = () => me === seq;
+  status('Je récupère l’image et la légende…'); $('#f-preview').classList.add('loading');
+  const code = igCode(url), info = preview(url);
+  const img = (async () => {
+    if (code) try { return await media(code); } catch { /* on tente l'autre voie */ }
+    const d = await info, c2 = igCode(d.url || '');
+    if (!code && c2) try { return await media(c2); } catch { /* idem */ }
+    if (!d.image?.url) throw new Error('image'); return image(d.image.url);
+  })();
+  const gotImg = img.then(b => { if (live() && !manual) setPhoto(b); return true; }, () => false);
+  const gotText = info.then(d => {
+    const cap = cleanCaption(d.description || '');
+    if (!live() || !cap) return false;
+    if (!$('#f-desc').value.trim()) $('#f-desc').value = cap;
+    if (!$('#f-name').value.trim()) { $('#f-name').value = titleFrom(igCode(url) || /instagram/.test(url) ? cap : d.title || cap); if ($('#f-name').value) nameError(false); }
+    return true;
+  }).catch(() => false);
+  pending = gotImg;
+  Promise.all([gotImg, gotText]).then(([i, t]) => {
+    if (!live()) return;
+    $('#f-preview').classList.remove('loading'); pending = null;
+    status(!navigator.onLine && !i ? 'Tu es hors ligne. Enregistre la recette, puis récupère l’image plus tard avec « Modifier ».'
+      : i && t ? 'Image et légende récupérées. Vérifie le titre.'
+      : i ? 'Image récupérée. La légende n’est pas disponible : copie-la depuis Instagram si tu la veux.'
+      : t ? 'Légende récupérée, mais pas l’image. Choisis une photo ou une capture d’écran.'
+      : 'Instagram ne donne rien pour ce lien (compte privé ou blocage temporaire). Choisis une capture d’écran à la place.');
+  });
+}
+async function shrink(file) {
+  const src = URL.createObjectURL(file);
+  try {
+    const i = new Image(); i.src = src; await i.decode();
+    const k = Math.min(1, 1440 / Math.max(i.naturalWidth, i.naturalHeight));
+    const c = h('canvas', { width: Math.round(i.naturalWidth * k), height: Math.round(i.naturalHeight * k) });
+    c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+    return await new Promise((ok, ko) => c.toBlob(b => b ? ok(b) : ko(new Error('photo')), 'image/jpeg', .84));
+  } finally { URL.revokeObjectURL(src); }
+}
+async function save(e) {
+  e.preventDefault();
+  if ($('#form-save').disabled) return;
+  if (!$('#f-name').value.trim()) { nameError(true); $('#f-name').focus(); return; }
+  saving(true);
+  if (pending) { const me = seq; await pending; if (me !== seq) return saving(false); }
+  const r = { created: Date.now(), fav: false, tested: false, ...edit, id: edit?.id || uid(), cats: picked(), photo };
+  for (const [k, s] of Object.entries(F)) r[k] = $(s).value.trim();
+  try { await putRecipe(r); } catch (err) { saving(false); return fail(err); }
+  replace(r); seq++; $('#form-dlg').close(); saving(false);
+  navigator.storage?.persist?.().catch(() => {});
+  if (location.hash === '#/r/' + r.id) route(); else location.hash = '#/r/' + r.id;
+}
+
+/* ---------- Réglages : catégories et sauvegarde ---------- */
+const saveCats = async next => { try { await kvSet('cats', next); cats = next; renderHome(); } catch (e) { fail(e); } renderCats(); };
+function renderCats() {
+  $('#cat-list').replaceChildren(...cats.map(c => h('li', { className: 'row' },
+    h('input', { type: 'text', value: c.name, maxLength: 30, 'aria-label': 'Nom de la catégorie', onchange: e => { const name = e.target.value.trim(); name ? saveCats(cats.map(x => x.id === c.id ? { ...x, name } : x)) : renderCats(); } }),
+    h('button', { type: 'button', className: 'danger', 'aria-label': 'Supprimer ' + c.name, onclick: () => {
+      const n = recipes.filter(r => r.cats.includes(c.id)).length;
+      if (n && !confirm(`Supprimer « ${c.name} » ? ${n} recette${n > 1 ? 's' : ''} y ${n > 1 ? 'sont rangées' : 'est rangée'}. Elles restent dans ton livre.`)) return;
+      filters.delete(c.id); saveCats(cats.filter(x => x.id !== c.id)); } }, 'Supprimer'))));
+}
+async function openSettings() {
+  renderCats(); $('#set-status').textContent = ''; const d = await kvGet('backup');
+  $('#last-backup').textContent = d ? 'Dernière copie : ' + new Date(d).toLocaleDateString('fr-FR', { dateStyle: 'long' }) + '.' : 'Aucune copie pour l’instant.';
+  $('#settings').showModal();
+}
+const toData = b => new Promise((ok, ko) => { const f = new FileReader(); f.onload = () => ok(f.result); f.onerror = () => ko(f.error); f.readAsDataURL(b); });
+function fromData(s) {
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(s || ''); if (!m) return null;
+  return new Blob([Uint8Array.from(atob(m[2]), c => c.charCodeAt(0))], { type: m[1] });
+}
+async function backup() {
+  const say = t => { $('#set-status').textContent = t; };
+  try {
+    say('Je prépare la copie…');
+    const data = { app: 'livre-vegan', version: 1, cats, recipes: await Promise.all(recipes.map(async r => ({ ...r, photo: r.photo ? await toData(r.photo) : null }))) };
+    const file = new File([JSON.stringify(data)], `livre-vegan-${new Date().toLocaleDateString('sv')}.json`, { type: 'application/json' });
+    if (navigator.canShare?.({ files: [file] })) await navigator.share({ files: [file] });
+    else { const u = URL.createObjectURL(file); h('a', { href: u, download: file.name }).click(); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+    await kvSet('backup', Date.now()); say(`Copie de ${recipes.length} recette${recipes.length > 1 ? 's' : ''} créée.`);
+  } catch (e) { say(e.name === 'AbortError' ? 'Sauvegarde annulée.' : e.name === 'NotAllowedError' ? 'La copie est prête : touche encore « Sauvegarder ».' : 'La copie n’a pas pu être créée. Réessaie.'); }
+}
+async function restore(file) {
+  const say = t => { $('#set-status').textContent = t; };
+  let d; try { d = JSON.parse(await file.text()); if (d.app !== 'livre-vegan' || !Array.isArray(d.recipes) || !Array.isArray(d.cats)) throw 0; }
+  catch { return say('Ce fichier n’est pas une copie de ton livre.'); }
+  const str = v => typeof v === 'string' ? v : '';
+  try {
+    // Une catégorie déjà présente sous le même nom est réutilisée.
+    const map = new Map(), nextCats = [...cats];
+    for (const c of d.cats) { if (!str(c?.id) || !str(c.name)) continue;
+      const same = nextCats.find(x => x.id === c.id) || nextCats.find(x => x.name === c.name);
+      if (same) map.set(c.id, same.id); else { nextCats.push({ id: c.id, name: c.name }); map.set(c.id, c.id); } }
+    const list = d.recipes.filter(r => r && str(r.id) && str(r.title)).map(r => {
+      const o = { id: r.id, created: Number(r.created) || Date.now(), fav: !!r.fav, tested: !!r.tested, photo: fromData(r.photo), cats: [...new Set((Array.isArray(r.cats) ? r.cats : []).map(c => map.get(c)).filter(Boolean))] };
+      for (const k of Object.keys(F)) o[k] = str(r[k]); return o; });
+    const clash = list.filter(r => recipes.some(x => x.id === r.id)).length;
+    if (clash && !confirm(`${clash} recette${clash > 1 ? 's sont déjà dans ton livre et seront remplacées' : ' est déjà dans ton livre et sera remplacée'} par la version de la copie. Continuer ?`)) return say('Restauration annulée.');
+    const rows = await Promise.all(list.map(pack));
+    await tx(['recipes', 'kv'], 'readwrite', t => { rows.forEach(r => t.objectStore('recipes').put(r)); t.objectStore('kv').put(nextCats, 'cats'); });
+    list.forEach(replace); cats = nextCats; renderCats(); route(); say(`${list.length} recette${list.length > 1 ? 's restaurées' : ' restaurée'}.`);
+  } catch (e) { console.error(e); say('La restauration a échoué. Tes recettes actuelles n’ont pas changé.'); }
+}
+
+/* ---------- Branchements ---------- */
+$('#add').onclick = () => openForm();
+$('#search').oninput = renderHome;
+$('#open-settings').onclick = openSettings;
+$('#set-close').onclick = () => $('#settings').close();
+$('#export').onclick = backup;
+$('#import').onclick = () => $('#import-file').click();
+$('#import-file').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restore(f); };
+$('#cat-add').onsubmit = e => { e.preventDefault(); const name = $('#cat-new').value.trim(); if (!name) return; $('#cat-new').value = ''; saveCats([...cats, { id: uid(), name }]); };
+$('#form').onsubmit = save;
+$('#form-cancel').onclick = closeForm;
+$('#form-dlg').addEventListener('cancel', e => { if (e.target === e.currentTarget) { e.preventDefault(); closeForm(); } });
+$('#f-name').oninput = () => nameError(false);
+let typing; $('#f-url').oninput = () => { clearTimeout(typing); typing = setTimeout(() => { if ($('#form-dlg').open && $('#f-url').value.trim()) lookup(); }, 600); };
+$('#f-paste').onclick = async () => {
+  try { const t = await navigator.clipboard.readText(); if (!t.trim()) return status('Rien à coller. Copie d’abord le lien dans Instagram.'); $('#f-url').value = t.trim(); lookup(); }
+  catch { status('Touche le champ du lien, puis « Coller ».'); $('#f-url').focus(); }
+};
+$('#f-refetch').onclick = () => lookup(true);
+$('#f-pick').onclick = () => $('#f-file').click();
+$('#f-file').onchange = async e => {
+  const f = e.target.files[0], owner = edit; e.target.value = ''; if (!f) return;
+  manual = true;
+  try { const b = await shrink(f); if ($('#form-dlg').open && owner === edit) setPhoto(b); } catch { status('Cette photo ne s’ouvre pas. Essaie avec une autre.'); }
+};
+$('#f-nophoto').onclick = () => { manual = true; setPhoto(null); };
+addEventListener('hashchange', route);
+
+try {
+  [recipes, cats] = await Promise.all([tx('recipes', 'readonly', t => t.objectStore('recipes').getAll()), kvGet('cats')]);
+  recipes = recipes.map(unpack);
+  if (!cats) { cats = DEFAULT_CATS.map(name => ({ id: uid(), name })); await kvSet('cats', cats); }
+  route();
+} catch (e) {
+  console.error(e); $('#grid').textContent = 'Impossible d’ouvrir ton livre. Si tu es en navigation privée, ouvre l’appli normalement.'; $('#add').disabled = true;
+}
+$('#install').hidden = !(/iPhone|iPad/.test(navigator.userAgent) && !navigator.standalone);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(console.error);
