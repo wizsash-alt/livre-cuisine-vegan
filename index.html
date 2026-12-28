@@ -8,8 +8,8 @@
 <meta name="robots" content="noindex">
 <title>Mon livre vegan</title>
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#eef3e3" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#141a12" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fdfdfb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#121511" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Livre vegan">
@@ -24,6 +24,7 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
   <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.5-4.6-7.5-10A4.3 4.3 0 0 1 12 7.4 4.3 4.3 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z"/></symbol>
+  <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19C4 10 9 4.500 20 4c.5 10-5 15.500-13 14M5 21c1-5 4-8.500 9-11"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
 </svg>
 
@@ -35,11 +36,11 @@
   <aside id="install" hidden>
     <p><strong>Installe l’appli avant d’ajouter tes recettes.</strong> Dans Safari, touche Partager, puis « Sur l’écran d’accueil ». Ouvre-la ensuite depuis son icône : ses recettes sont rangées à part de celles de Safari.</p>
   </aside>
-  <input type="search" id="search" placeholder="Un titre, un ingrédient…" aria-label="Chercher une recette" enterkeyhint="search" autocomplete="off">
+  <input type="search" id="search" placeholder="Rechercher" aria-label="Chercher une recette" enterkeyhint="search" autocomplete="off">
   <div id="chips" role="group" aria-label="Filtrer par catégorie"></div>
-  <p id="count" aria-live="polite"></p>
+  <p id="count" class="sr" aria-live="polite"></p>
   <div id="grid"></div>
-  <button id="add" type="button"><svg aria-hidden="true"><use href="#i-plus"/></svg>Ajouter une recette</button>
+  <button id="add" type="button" aria-label="Ajouter une recette"><svg aria-hidden="true"><use href="#i-plus"/></svg></button>
 </main>
 
 <main id="detail" hidden></main>
@@ -77,6 +78,7 @@
 
       <label for="f-desc">Description</label>
       <textarea id="f-desc" rows="4"></textarea>
+      <details id="f-more"><summary>Ingrédients, étapes et notes<svg aria-hidden="true"><use href="#i-plus"/></svg></summary>
       <label for="f-ing">Ingrédients <small>un par ligne</small></label>
       <textarea id="f-ing" rows="4" placeholder="200 g de pois chiches&#10;1 c. à s. de tahini"></textarea>
       <label for="f-steps">Étapes <small>une par ligne</small></label>
@@ -87,6 +89,7 @@
       </div>
       <label for="f-notes">Mes notes</label>
       <textarea id="f-notes" rows="3" placeholder="Moins de sel la prochaine fois…"></textarea>
+      </details>
     </div>
   </form>
 </dialog>

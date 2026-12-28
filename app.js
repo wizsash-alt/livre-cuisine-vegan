@@ -1,5 +1,7 @@
 const $ = s => document.querySelector(s);
-const DEFAULT_CATS = ['🥘 Salé','🍓 Sucré','🥖 Pains','🥣 Petit-déj','🫒 Apéro','🥗 Entrées & salades','🍲 Soupes','🍝 Plats','🍰 Desserts','🍪 Goûters','🥫 Sauces','🧀 Fromages végétaux','🥤 Boissons'];
+const DEFAULT_CATS = ['Salé','Sucré','Pains','Petit-déj','Apéro','Entrées & salades','Soupes','Plats','Desserts','Goûters','Sauces','Fromages végétaux','Boissons'];
+// La première version mettait un emoji devant ces noms ; ceux créés à la main ne changent pas.
+const plain = name => { const n = name.replace(/^\p{Extended_Pictographic}\uFE0F? /u, ''); return DEFAULT_CATS.includes(n) ? n : name; };
 const uid = () => crypto.randomUUID();
 
 /* ---------- Stockage sur l'iPhone (IndexedDB) ---------- */
@@ -45,7 +47,6 @@ function icon(name, cls = '') {
 }
 const norm = s => s.normalize('NFD').replace(/\p{M}/gu, '').replace(/œ/g, 'oe').toLowerCase();
 const lines = s => (s || '').split('\n').map(x => x.trim()).filter(Boolean);
-const emoji = r => cats.find(c => r.cats.includes(c.id))?.name.match(/\p{Extended_Pictographic}/u)?.[0] || '🌱';
 const catNames = r => cats.filter(c => r.cats.includes(c.id)).map(c => c.name);
 const urls = new Map();
 function photoUrl(r) {
@@ -63,11 +64,12 @@ function toggleFilter(id) { filters.has(id) ? filters.delete(id) : filters.add(i
 function renderHome() {
   const box = $('#chips'), x = box.scrollLeft;
   const used = id => recipes.filter(r => r.cats.includes(id)).length;
-  const chip = (id, label) => h('button', { type: 'button', className: 'chip', 'aria-pressed': String(filters.has(id)), onclick: () => toggleFilter(id) }, label);
+  const chip = (id, label, show) => (show || filters.has(id)) && h('button', { type: 'button', className: 'chip', 'aria-pressed': String(filters.has(id)), onclick: () => toggleFilter(id) }, label);
   box.replaceChildren(
     h('button', { type: 'button', className: 'chip', 'aria-pressed': String(!filters.size), onclick: () => { filters.clear(); renderHome(); } }, 'Tout'),
-    chip('fav', 'Favoris'), chip('todo', 'À tester'),
-    ...cats.map(c => { const n = used(c.id); return chip(c.id, c.name + (n ? ' ' + n : '')); }));
+    ...[chip('fav', 'Favoris', recipes.some(r => r.fav)), chip('todo', 'À tester', recipes.some(r => !r.tested)),
+      ...cats.map(c => chip(c.id, c.name, used(c.id)))].filter(Boolean));
+  box.hidden = $('#search').hidden = !recipes.length;
   box.scrollLeft = x;
 
   const words = norm($('#search').value).split(/\s+/).filter(Boolean);
@@ -82,13 +84,13 @@ function renderHome() {
   $('#grid').replaceChildren(...(list.length ? list.map(card) : [recipes.length
     ? h('div', { className: 'empty' }, h('h2', {}, 'Aucune recette ici'), h('p', {}, 'Aucune ne correspond à tous ces critères.'),
         h('button', { type: 'button', onclick: () => { filters.clear(); $('#search').value = ''; renderHome(); } }, 'Tout afficher'))
-    : h('div', { className: 'empty' }, h('h2', {}, 'Ta première recette'), h('p', {}, 'Sur Instagram, touche Partager puis « Copier le lien ». Reviens ici et ajoute-la.'))]));
+    : h('div', { className: 'empty' }, h('h2', {}, 'Ta première recette'), h('p', {}, 'Sur Instagram, touche Partager puis « Copier le lien ». Reviens ici et touche le bouton +.'))]));
 }
 function card(r) {
   return h('a', { className: 'card', href: '#/r/' + r.id },
-    h('div', { className: 'shot' }, r.photo ? h('img', { src: photoUrl(r), alt: '', loading: 'lazy' }) : emoji(r), r.fav && icon('heart', 'fav')),
+    h('div', { className: 'shot' }, r.photo ? h('img', { src: photoUrl(r), alt: '', loading: 'lazy' }) : icon('leaf', 'leaf'), r.fav && icon('heart', 'fav')),
     h('h2', {}, r.title),
-    h('p', {}, [r.time, catNames(r)[0]].filter(Boolean).join(', ')));
+    h('p', {}, r.time || catNames(r)[0] || ''));
 }
 
 /* ---------- Fiche recette ---------- */
@@ -98,7 +100,7 @@ function renderDetail(r) {
   const ing = lines(r.ing), steps = lines(r.steps), link = safeLink(r.url);
   $('#detail').replaceChildren(
     h('div', { className: 'hero' + (r.photo ? '' : ' none') },
-      r.photo ? h('img', { src: photoUrl(r), alt: r.title }) : emoji(r),
+      r.photo ? h('img', { src: photoUrl(r), alt: r.title }) : icon('leaf', 'leaf'),
       h('nav', {},
         h('button', { type: 'button', className: 'icon', 'aria-label': 'Retour aux recettes', onclick: goHome }, icon('back')),
         h('button', { type: 'button', className: 'icon', 'aria-label': 'Favori', 'aria-pressed': String(!!r.fav), onclick: () => flag('fav') }, icon('heart')),
@@ -193,6 +195,7 @@ function openForm(r) {
     onclick: e => { const b = e.currentTarget; b.setAttribute('aria-pressed', String(b.getAttribute('aria-pressed') !== 'true')); } }, c.name)));
   setPhoto(startPhoto = r?.photo || null); nameError(false); saving(false);
   status(r ? '' : 'Colle un lien Instagram : l’image et la légende se remplissent toutes seules.');
+  $('#f-more').open = !!(r && (r.ing || r.steps || r.time || r.serv || r.notes));
   start = snapshot(); $('#form-dlg').showModal(); $('#form-dlg').scrollTop = 0;
 }
 const status = t => { $('#f-status').textContent = t; };
@@ -202,7 +205,7 @@ function setPhoto(b) {
   photo = b; if (previewUrl) URL.revokeObjectURL(previewUrl);
   previewUrl = b ? URL.createObjectURL(b) : '';
   $('#f-preview').className = '';
-  $('#f-preview').replaceChildren(b ? h('img', { src: previewUrl, alt: 'Image de la recette' }) : '🌱');
+  $('#f-preview').replaceChildren(b ? h('img', { src: previewUrl, alt: 'Image de la recette' }) : icon('leaf', 'leaf'));
   $('#f-nophoto').hidden = !b;
 }
 function closeForm() {
@@ -272,10 +275,10 @@ const saveCats = async next => { try { await kvSet('cats', next); cats = next; r
 function renderCats() {
   $('#cat-list').replaceChildren(...cats.map(c => h('li', { className: 'row' },
     h('input', { type: 'text', value: c.name, maxLength: 30, 'aria-label': 'Nom de la catégorie', onchange: e => { const name = e.target.value.trim(); name ? saveCats(cats.map(x => x.id === c.id ? { ...x, name } : x)) : renderCats(); } }),
-    h('button', { type: 'button', className: 'danger', 'aria-label': 'Supprimer ' + c.name, onclick: () => {
+    h('button', { type: 'button', className: 'icon', 'aria-label': 'Supprimer ' + c.name, onclick: () => {
       const n = recipes.filter(r => r.cats.includes(c.id)).length;
       if (n && !confirm(`Supprimer « ${c.name} » ? ${n} recette${n > 1 ? 's' : ''} y ${n > 1 ? 'sont rangées' : 'est rangée'}. Elles restent dans ton livre.`)) return;
-      filters.delete(c.id); saveCats(cats.filter(x => x.id !== c.id)); } }, 'Supprimer'))));
+      filters.delete(c.id); saveCats(cats.filter(x => x.id !== c.id)); } }, icon('plus')))));
 }
 async function openSettings() {
   renderCats(); $('#set-status').textContent = ''; const d = await kvGet('backup');
@@ -307,8 +310,8 @@ async function restore(file) {
     // Une catégorie déjà présente sous le même nom est réutilisée.
     const map = new Map(), nextCats = [...cats];
     for (const c of d.cats) { if (!str(c?.id) || !str(c.name)) continue;
-      const same = nextCats.find(x => x.id === c.id) || nextCats.find(x => x.name === c.name);
-      if (same) map.set(c.id, same.id); else { nextCats.push({ id: c.id, name: c.name }); map.set(c.id, c.id); } }
+      const same = nextCats.find(x => x.id === c.id) || nextCats.find(x => x.name === plain(c.name));
+      if (same) map.set(c.id, same.id); else { nextCats.push({ id: c.id, name: plain(c.name) }); map.set(c.id, c.id); } }
     const list = d.recipes.filter(r => r && str(r.id) && str(r.title)).map(r => {
       const o = { id: r.id, created: Number(r.created) || Date.now(), fav: !!r.fav, tested: !!r.tested, photo: fromData(r.photo), cats: [...new Set((Array.isArray(r.cats) ? r.cats : []).map(c => map.get(c)).filter(Boolean))] };
       for (const k of Object.keys(F)) o[k] = str(r[k]); return o; });
@@ -352,6 +355,7 @@ try {
   [recipes, cats] = await Promise.all([tx('recipes', 'readonly', t => t.objectStore('recipes').getAll()), kvGet('cats')]);
   recipes = recipes.map(unpack);
   if (!cats) { cats = DEFAULT_CATS.map(name => ({ id: uid(), name })); await kvSet('cats', cats); }
+  else if (cats.some(c => plain(c.name) !== c.name)) { cats = cats.map(c => ({ ...c, name: plain(c.name) })); await kvSet('cats', cats); }
   route();
 } catch (e) {
   console.error(e); $('#grid').textContent = 'Impossible d’ouvrir ton livre. Si tu es en navigation privée, ouvre l’appli normalement.'; $('#add').disabled = true;
